@@ -1,0 +1,54 @@
+{
+  "Version": 1,
+  "WorkspaceRootPath": "C:\\Users\\Top\\Documents\\\u0413\u043B\u0443\u0445\u0438\u0445\\ConsoleApp\\",
+  "Documents": [
+    {
+      "AbsoluteMoniker": "D:0:0:{AEFEBD82-3A8E-40E5-8EB6-DDA83C11C630}|ConsoleApp\\ConsoleApp.csproj|c:\\users\\top\\documents\\\u0433\u043B\u0443\u0445\u0438\u0445\\consoleapp\\consoleapp\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{AEFEBD82-3A8E-40E5-8EB6-DDA83C11C630}|ConsoleApp\\ConsoleApp.csproj|solutionrelative:consoleapp\\program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{AEFEBD82-3A8E-40E5-8EB6-DDA83C11C630}|ConsoleApp\\ConsoleApp.csproj|c:\\users\\top\\documents\\\u0433\u043B\u0443\u0445\u0438\u0445\\consoleapp\\consoleapp\\theory.md||{EFC0BB08-EA7D-40C6-A696-C870411A895B}",
+      "RelativeMoniker": "D:0:0:{AEFEBD82-3A8E-40E5-8EB6-DDA83C11C630}|ConsoleApp\\ConsoleApp.csproj|solutionrelative:consoleapp\\theory.md||{EFC0BB08-EA7D-40C6-A696-C870411A895B}"
+    }
+  ],
+  "DocumentGroupContainers": [
+    {
+      "Orientation": 0,
+      "VerticalTabListWidth": 256,
+      "DocumentGroups": [
+        {
+          "DockedWidth": 200,
+          "SelectedChildIndex": 1,
+          "Children": [
+            {
+              "$type": "Document",
+              "DocumentIndex": 1,
+              "Title": "Theory.md",
+              "DocumentMoniker": "C:\\Users\\Top\\Documents\\\u0413\u043B\u0443\u0445\u0438\u0445\\ConsoleApp\\ConsoleApp\\Theory.md",
+              "RelativeDocumentMoniker": "ConsoleApp\\Theory.md",
+              "ToolTip": "C:\\Users\\Top\\Documents\\\u0413\u043B\u0443\u0445\u0438\u0445\\ConsoleApp\\ConsoleApp\\Theory.md",
+              "RelativeToolTip": "ConsoleApp\\Theory.md",
+              "ViewState": "AQIAADMAAAAAAAAAAAAAAFEAAAAAAAAA",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001818|",
+              "WhenOpened": "2026-05-08T04:02:03.616Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 0,
+              "Title": "Program.cs",
+              "DocumentMoniker": "C:\\Users\\Top\\Documents\\\u0413\u043B\u0443\u0445\u0438\u0445\\ConsoleApp\\ConsoleApp\\Program.cs",
+              "RelativeDocumentMoniker": "ConsoleApp\\Program.cs",
+              "ToolTip": "C:\\Users\\Top\\Documents\\\u0413\u043B\u0443\u0445\u0438\u0445\\ConsoleApp\\ConsoleApp\\Program.cs*",
+              "RelativeToolTip": "ConsoleApp\\Program.cs*",
+              "ViewState": "AQIAAAUAAAAAAAAAAAAgwCAAAABiAAAA",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-05-08T03:54:49.132Z",
+              "EditorCaption": ""
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
