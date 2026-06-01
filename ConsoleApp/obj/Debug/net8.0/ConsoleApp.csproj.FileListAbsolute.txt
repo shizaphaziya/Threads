@@ -26,3 +26,4 @@ c:\Users\ineed\CLionProjects\ConsoleApp\ConsoleApp\obj\Debug\net8.0\refint\Conso
 c:\Users\ineed\CLionProjects\ConsoleApp\ConsoleApp\obj\Debug\net8.0\ConsoleApp.pdb
 c:\Users\ineed\CLionProjects\ConsoleApp\ConsoleApp\obj\Debug\net8.0\ConsoleApp.genruntimeconfig.cache
 c:\Users\ineed\CLionProjects\ConsoleApp\ConsoleApp\obj\Debug\net8.0\ref\ConsoleApp.dll
+C:\Users\ineed\CLionProjects\ConsoleApp\ConsoleApp\obj\Debug\net8.0\ConsoleApp.sourcelink.json
