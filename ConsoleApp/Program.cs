@@ -1,86 +1,269 @@
 using System;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
 
-// Настройка кодировки для корректного отображения кириллицы в консоли
-Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-
-var cts = new CancellationTokenSource();
-var sw = Stopwatch.StartNew();
-var logs = new ConcurrentQueue<object>();
-var exitCodes = new ConcurrentBag<(int Pid, int Code)>();
-int started = 0, success = 0, killed = 0;
-
-// Перехват Ctrl+C для мягкой остановки
-Console.CancelKeyPress += (_, e) => {
-    e.Cancel = true;
-    Console.WriteLine("\n[Оркестратор] Остановка по сигналу...");
-    cts.Cancel();
-};
-
-var commands = new[] {
-    "ping 127.0.0.1 -n 4",
-    "timeout 5",
-    "cmd /c exit 0",
-    "powershell Start-Sleep 10"
-};
-
-await Task.WhenAll(commands.Select(async cmd => {
-    Interlocked.Increment(ref started);
-    var parts = cmd.Split(' ', 2);
-    
-    using var proc = new Process {
-        StartInfo = new(parts[0], parts.Length > 1 ? parts[1] : "") {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            StandardOutputEncoding = Encoding.GetEncoding(866)
-        }
-    };
-
-    if (!proc.Start()) return;
-    int pid = proc.Id;
-
-    // Фоновое чтение потоков в отдельных Thread
-    void Read(System.IO.StreamReader reader, string streamType) {
-        while (!reader.EndOfStream && !cts.IsCancellationRequested) {
-            var line = reader.ReadLine();
-            if (line != null) logs.Enqueue(new { pid, tid = Environment.CurrentManagedThreadId, ts = DateTime.Now, streamType, line });
-        }
-    }
-
-    var threads = new[] {
-        new Thread(() => Read(proc.StandardOutput, "OUT")),
-        new Thread(() => Read(proc.StandardError, "ERR"))
-    };
-    foreach (var t in threads) t.Start();
-
-    // Ожидание завершения или таймаута
-    bool exited = await Task.Run(() => proc.WaitForExit(3000));
-
-    if (!exited) {
-        Interlocked.Increment(ref killed);
-        proc.CloseMainWindow();
-        if (!proc.WaitForExit(1000)) proc.Kill(true);
-    } else {
-        if (proc.ExitCode == 0) Interlocked.Increment(ref success);
-    }
-
-    exitCodes.Add((pid, proc.ExitCode));
-    foreach (var t in threads) t.Join(500);
-    Console.WriteLine($"[PID {pid}] Завершен с кодом {proc.ExitCode}");
-}));
-
-// Итоговый отчет
-Console.WriteLine("\n" + new string('=', 30));
-Console.WriteLine($"ИТОГО: {started} запущено, {success} успешно, {killed} убито.");
-Console.WriteLine($"Всего логов: {logs.Count}. Время: {sw.Elapsed.TotalSeconds:F2}с.");
-Console.WriteLine("Коды выхода:");
-foreach (var item in exitCodes.OrderBy(x => x.Pid)) {
-    Console.WriteLine($"  PID {item.Pid}: {item.Code}");
+public class JobDto
+{
+    public int Id { get; set; }
+    public string Payload { get; set; } = string.Empty;
+    public int Complexity { get; set; }
 }
-Console.WriteLine(new string('=', 30));
+
+public class Program
+{
+    private const string DbConnectionString = "Data Source=pipeline.db";
+    private static int _activeTasks = 0;
+    private static int _peakConcurrency = 0;
+    private static readonly object _metricsLock = new();
+
+    public static async Task Main(string[] args)
+    {
+        Console.WriteLine("Начало работы конвейера...");
+
+        InitializeDatabase();
+
+        int maxConcurrency = 5;
+        int jobCount = 100;
+
+        var jobs = GenerateJobs(jobCount).ToList();
+
+        using var cts = new CancellationTokenSource();
+
+        using var semaphore = new SemaphoreSlim(maxConcurrency, maxConcurrency);
+
+        // Запуск задачи сбора метрик
+        var metricsTask = Task.Run(() => CollectMetricsAsync(cts.Token));
+
+        var stopwatch = Stopwatch.StartNew();
+
+        var tasks = jobs.Select(j => ProcessJobSafeAsync(j, semaphore, cts.Token)).ToList();
+
+        // Task.WhenAll не должен падать при ошибке одного Task благодаря ProcessJobSafeAsync
+        await Task.WhenAll(tasks);
+
+        stopwatch.Stop();
+        cts.Cancel(); // Останавливаем сбор метрик
+
+        try
+        {
+            await metricsTask;
+        }
+        catch (OperationCanceledException) { }
+
+        PrintReport(stopwatch.Elapsed.TotalSeconds, maxConcurrency);
+    }
+
+    private static void InitializeDatabase()
+    {
+        if (File.Exists("pipeline.db"))
+        {
+            File.Delete("pipeline.db");
+        }
+
+        using var connection = new SqliteConnection(DbConnectionString);
+        connection.Open();
+
+        var cmdJobs = connection.CreateCommand();
+        cmdJobs.CommandText = @"
+            CREATE TABLE Jobs (
+             Id INTEGER PRIMARY KEY,
+             Payload TEXT,
+             Status TEXT,
+             StartedAt TEXT,
+             FinishedAt TEXT,
+             Result TEXT,
+             ErrorMessage TEXT
+            );";
+        cmdJobs.ExecuteNonQuery();
+
+        var cmdMetrics = connection.CreateCommand();
+        cmdMetrics.CommandText = @"
+            CREATE TABLE Metrics (
+             Timestamp TEXT PRIMARY KEY,
+             ActiveTasks INTEGER,
+             PeakConcurrency INTEGER
+            );";
+        cmdMetrics.ExecuteNonQuery();
+    }
+
+    private static IEnumerable<JobDto> GenerateJobs(int count)
+    {
+        var random = new Random();
+        for (int i = 1; i <= count; i++)
+        {
+            yield return new JobDto
+            {
+                Id = i,
+                Payload = $"Payload-{Guid.NewGuid()}",
+                Complexity = random.Next(1, 11)
+            };
+        }
+    }
+
+    private static async Task ProcessJobSafeAsync(JobDto job, SemaphoreSlim semaphore, CancellationToken ct)
+    {
+        try
+        {
+            await semaphore.WaitAsync(ct);
+            Interlocked.Increment(ref _activeTasks);
+            lock (_metricsLock)
+            {
+                if (_activeTasks > _peakConcurrency)
+                    _peakConcurrency = _activeTasks;
+            }
+
+            await ProcessJobAsync(job, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            // Игнорируем отмену
+        }
+        catch (Exception)
+        {
+            // Изоляция исключений чтобы Task.WhenAll не выбросил AggregateException
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _activeTasks);
+            semaphore.Release();
+        }
+    }
+
+    private static async Task ProcessJobAsync(JobDto job, CancellationToken ct)
+    {
+        using var connection = new SqliteConnection(DbConnectionString);
+        await connection.OpenAsync(ct);
+
+        try
+        {
+            var cmdStart = connection.CreateCommand();
+            cmdStart.CommandText = "INSERT INTO Jobs (Id, Payload, Status, StartedAt) VALUES (@Id, @Payload, 'Running', @StartedAt) ON CONFLICT(Id) DO UPDATE SET Status='Running', StartedAt=@StartedAt";
+            cmdStart.Parameters.AddWithValue("@Id", job.Id);
+            cmdStart.Parameters.AddWithValue("@Payload", job.Payload);
+            cmdStart.Parameters.AddWithValue("@StartedAt", DateTime.UtcNow.ToString("O"));
+            await cmdStart.ExecuteNonQueryAsync(ct);
+
+            // Имитация ошибки примерно в 10-15% задач
+            if (Random.Shared.NextDouble() < 0.13)
+            {
+                throw new InvalidOperationException("Имитация случайной ошибки при обработке");
+            }
+
+            // 2. Симулирует работу
+            await Task.Delay(job.Complexity * 100, ct);
+
+            // 3. Выполняет «вычисления»
+            var hash = SHA256.HashData(Encoding.UTF8.GetBytes(job.Payload));
+            var result = Convert.ToHexString(hash);
+
+            // 4. При успехе сохраняет Result
+            var cmdSuccess = connection.CreateCommand();
+            cmdSuccess.CommandText = "UPDATE Jobs SET Status='Success', FinishedAt=@FinishedAt, Result=@Result WHERE Id=@Id";
+            cmdSuccess.Parameters.AddWithValue("@FinishedAt", DateTime.UtcNow.ToString("O"));
+            cmdSuccess.Parameters.AddWithValue("@Result", result);
+            cmdSuccess.Parameters.AddWithValue("@Id", job.Id);
+            await cmdSuccess.ExecuteNonQueryAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // 4. При исключении сохраняет ErrorMessage
+            var cmdError = connection.CreateCommand();
+            cmdError.CommandText = "UPDATE Jobs SET Status='Failed', FinishedAt=@FinishedAt, ErrorMessage=@Error WHERE Id=@Id";
+            cmdError.Parameters.AddWithValue("@FinishedAt", DateTime.UtcNow.ToString("O"));
+            cmdError.Parameters.AddWithValue("@Error", ex.Message);
+            cmdError.Parameters.AddWithValue("@Id", job.Id);
+            await cmdError.ExecuteNonQueryAsync(ct);
+
+            throw; // Пробрасываем выше для симуляции падения задачи
+        }
+    }
+
+    private static async Task CollectMetricsAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(200, ct);
+
+                int active, peak;
+                lock (_metricsLock)
+                {
+                    active = _activeTasks;
+                    peak = _peakConcurrency;
+                }
+
+                using var connection = new SqliteConnection(DbConnectionString);
+                await connection.OpenAsync(ct);
+
+                var cmd = connection.CreateCommand();
+                cmd.CommandText = "INSERT INTO Metrics (Timestamp, ActiveTasks, PeakConcurrency) VALUES (@Ts, @Active, @Peak)";
+                cmd.Parameters.AddWithValue("@Ts", DateTime.UtcNow.ToString("O"));
+                cmd.Parameters.AddWithValue("@Active", active);
+                cmd.Parameters.AddWithValue("@Peak", peak);
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch
+            {
+                // Игнорируем ошибки базы данных при записи метрик
+            }
+        }
+    }
+
+    private static void PrintReport(double totalSeconds, int maxConcurrency)
+    {
+        using var connection = new SqliteConnection(DbConnectionString);
+        connection.Open();
+
+        var cmdSuccess = connection.CreateCommand();
+        cmdSuccess.CommandText = "SELECT COUNT(*) FROM Jobs WHERE Status='Success'";
+        long successCount = (long)cmdSuccess.ExecuteScalar()!;
+
+        var cmdFailed = connection.CreateCommand();
+        cmdFailed.CommandText = "SELECT COUNT(*) FROM Jobs WHERE Status='Failed'";
+        long failedCount = (long)cmdFailed.ExecuteScalar()!;
+
+        var cmdTotal = connection.CreateCommand();
+        cmdTotal.CommandText = "SELECT COUNT(*) FROM Jobs";
+        long totalCount = (long)cmdTotal.ExecuteScalar()!;
+
+        int peakConcurrency;
+        lock (_metricsLock)
+        {
+            peakConcurrency = _peakConcurrency;
+        }
+
+        Console.WriteLine($"Успешно: {successCount}");
+        Console.WriteLine($"Ошибки: {failedCount}");
+
+        var cmdAvg = connection.CreateCommand();
+        cmdAvg.CommandText = @"
+            SELECT AVG(
+                (julianday(FinishedAt) - julianday(StartedAt)) * 86400.0
+            )
+            FROM Jobs
+            WHERE FinishedAt IS NOT NULL AND StartedAt IS NOT NULL";
+
+        var avgTimeObj = cmdAvg.ExecuteScalar();
+        double avgTime = 0;
+        if (avgTimeObj != DBNull.Value && avgTimeObj != null)
+        {
+            avgTime = Convert.ToDouble(avgTimeObj);
+        }
+
+        Console.WriteLine($"Среднее время обработки: {avgTime:F2}s");
+        Console.WriteLine($"Пиковая параллельность: {peakConcurrency}/{maxConcurrency}");
+        Console.WriteLine($"Записей в БД: {totalCount}");
+    }
+}
